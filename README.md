@@ -84,13 +84,3 @@ Para inspeccionar las ondas en GTKWave:
 1. Copia la carpeta `FPGBC_cartucho_litex` dentro de tu espacio de trabajo de LiteX.
 2. Importa `CartridgeMemoryController` desde `litex/cartridge_litex.py` siguiendo `litex/soc_example.py`.
 3. Compila el gateware en LiteX y verifica en el reporte `.pin` que los pines coincidan con `constraints/cartridge_litex.cst`.
-
-## Subir a tu propio repositorio en GitHub
-
-    cd FPGBC_cartucho_litex
-    git init
-    git add .
-    git commit -m "feat: puente Wishbone, arbitraje de pines y wrapper LiteX para FRAM y Flash"
-    git branch -M main
-    git remote add origin [https://github.com/JJmonsa/FPGBC_cartucho_litex.git](https://github.com/JJmonsa/FPGBC_cartucho_litex.git)
-    git push -u origin main
