@@ -29,7 +29,7 @@ def add_cartridge_memories(soc, platform):
     soc.bus.add_slave(
         name   = "cart_flash",
         slave  = soc.cartridge.bus_flash,
-        region = SoCRegion(origin=0x20000000, size=0x00004000, mode="r", cached=True)
+        region = SoCRegion(origin=0x20000000, size=0x00800000, mode="r", cached=True)
     )
 
     # Región FRAM (lectura/escritura, 128 KB, sin caché para persistencia inmediata)

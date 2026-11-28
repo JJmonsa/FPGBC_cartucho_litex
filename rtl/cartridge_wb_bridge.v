@@ -1,14 +1,11 @@
 `timescale 1ns / 1ps
 
-// Puente Wishbone Esclavo + Árbitro de Pines para Cartucho FPGBC (FRAM + Flash/ROM)
-// Adapta fram_controller_litex (FemtoRV nativo) y cart_memory (lector Flash) al bus Wishbone de LiteX.
 module cartridge_wb_bridge #(
     parameter integer FLASH_WAIT_CYCLES = 16
 ) (
     input  wire        clk,
     input  wire        rst,
 
-    // --- Interfaz Wishbone Esclavo (32 bits, direccionamiento por palabra) ---
     input  wire [29:0] wb_adr_i,
     input  wire [31:0] wb_dat_i,
     output reg  [31:0] wb_dat_o,
@@ -18,11 +15,9 @@ module cartridge_wb_bridge #(
     input  wire        wb_we_i,
     output reg         wb_ack_o,
 
-    // --- Selección de región decodificada desde LiteX ---
     input  wire        sel_flash,
     input  wire        sel_fram,
 
-    // --- Pines físicos compartidos del conector del cartucho (Gowin GW2AR-LV18EQ144) ---
     output wire [15:0] cart_addr,
     input  wire [7:0]  cart_data_i,
     output wire [7:0]  cart_data_o,
@@ -37,9 +32,7 @@ module cartridge_wb_bridge #(
 
     wire wb_valid = wb_cyc_i && wb_stb_i;
 
-    // =========================================================================
-    // 1. Adaptación de señales hacia FRAM Controller (128 KB -> 17 bits de byte)
-    // =========================================================================
+    // 1. FRAM Controller (128 KB -> 17 bits de byte)
     wire [16:0] fram_byte_addr = {wb_adr_i[14:0], 2'b00};
     wire        fram_req       = wb_valid && sel_fram && !wb_ack_o;
     wire [3:0]  fram_wmask     = (fram_req && wb_we_i)  ? wb_sel_i : 4'b0000;
@@ -91,16 +84,18 @@ module cartridge_wb_bridge #(
         .data_dir  (fram_data_dir)
     );
 
-    // =========================================================================
-    // 2. Adaptación de señales hacia Flash/ROM Reader (cart_memory)
-    // =========================================================================
-    wire [13:0] flash_byte_addr = {wb_adr_i[11:0], 2'b00};
+    // 2. Flash/ROM Reader (8 MB -> 23 bits de byte)
+    wire [22:0] flash_byte_addr = {wb_adr_i[20:0], 2'b00};
     wire        flash_req       = wb_valid && sel_flash && !wb_we_i && !wb_ack_o;
 
     wire [31:0] flash_rdata;
     wire        flash_rbusy;
     wire [15:0] flash_addr_out;
+    wire [7:0]  flash_d_out;
+    wire        flash_d_oe;
+    wire        flash_wr_n;
     wire        flash_read_en;
+    wire        flash_data_dir;
 
     reg flash_active;
     always @(posedge clk) begin
@@ -117,34 +112,34 @@ module cartridge_wb_bridge #(
     cart_memory #(
         .WAIT_CYCLES(FLASH_WAIT_CYCLES)
     ) u_flash (
-        .clk         (clk),
-        .reset       (rst),
-        .cs          (sel_flash && wb_valid),
-        .rd          (flash_req || flash_active),
-        .addr        (flash_byte_addr),
-        .d_out       (flash_rdata),
-        .rbusy       (flash_rbusy),
-        .cart_data   (cart_data_i),
-        .cart_addr   (flash_addr_out),
-        .read_enable (flash_read_en)
+        .clk           (clk),
+        .reset         (rst),
+        .cs            (sel_flash && wb_valid),
+        .rd            (flash_req || flash_active),
+        .addr          (flash_byte_addr),
+        .d_out         (flash_rdata),
+        .rbusy         (flash_rbusy),
+        .cart_data_i   (cart_data_i),
+        .cart_data_o   (flash_d_out),
+        .cart_data_oe  (flash_d_oe),
+        .cart_addr     (flash_addr_out),
+        .cart_wr_n     (flash_wr_n),
+        .read_enable   (flash_read_en),
+        .cart_data_dir (flash_data_dir)
     );
 
-    // =========================================================================
-    // 3. Arbitraje y Multiplexación de Pines Físicos (Sin colisiones)
-    // =========================================================================
+    // 3. Arbitraje y Multiplexación de Pines Físicos
     assign cart_clk      = 1'b0;
-    assign cart_addr     = sel_fram ? fram_addr_out : flash_addr_out;
-    assign cart_data_o   = fram_d_out;
-    assign cart_data_oe  = sel_fram ? fram_d_oe     : 1'b0;
-    assign cart_wr_n     = sel_fram ? fram_wr_n     : 1'b1;
-    assign cart_cs_n     = sel_fram ? fram_cs_n     : 1'b1; // /CS en conector selecciona FRAM
-    assign cart_rd_n     = sel_fram ? fram_rd_n     : (!flash_read_en);
-    assign cart_cmd_oe   = sel_fram ? fram_cmd_oe   : (!rst);
-    assign cart_data_dir = sel_fram ? fram_data_dir : 1'b1; // 1 = hacia FPGA en lectura Flash
+    assign cart_addr     = sel_fram ? fram_addr_out  : flash_addr_out;
+    assign cart_data_o   = sel_fram ? fram_d_out     : flash_d_out;
+    assign cart_data_oe  = sel_fram ? fram_d_oe      : flash_d_oe;
+    assign cart_wr_n     = sel_fram ? fram_wr_n      : flash_wr_n;
+    assign cart_cs_n     = sel_fram ? fram_cs_n      : 1'b1;
+    assign cart_rd_n     = sel_fram ? fram_rd_n      : (!flash_read_en);
+    assign cart_cmd_oe   = sel_fram ? fram_cmd_oe    : (!rst);
+    assign cart_data_dir = sel_fram ? fram_data_dir  : flash_data_dir;
 
-    // =========================================================================
-    // 4. Generación de ACK Wishbone (pulso de 1 ciclo al terminar operación)
-    // =========================================================================
+    // 4. Generación de ACK Wishbone
     always @(posedge clk) begin
         if (rst) begin
             wb_ack_o <= 1'b0;
@@ -156,7 +151,6 @@ module cartridge_wb_bridge #(
                     wb_dat_o <= fram_rdata;
                     wb_ack_o <= 1'b1;
                 end else if (sel_flash && (flash_done || wb_we_i)) begin
-                    // Si intentan escribir en Flash (solo lectura), responde ACK inmediato sin alterar nada
                     wb_dat_o <= flash_rdata;
                     wb_ack_o <= 1'b1;
                 end

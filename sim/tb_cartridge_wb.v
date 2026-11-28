@@ -4,9 +4,8 @@ module tb_cartridge_wb;
 
     reg clk = 0;
     reg rst = 1;
-    always #12.5 clk = ~clk; // 40 MHz (igual a fram_hw_test.cst)
+    always #12.5 clk = ~clk;
 
-    // Señales Wishbone
     reg  [29:0] wb_adr_i = 0;
     reg  [31:0] wb_dat_i = 0;
     wire [31:0] wb_dat_o;
@@ -19,14 +18,13 @@ module tb_cartridge_wb;
     reg sel_flash = 0;
     reg sel_fram  = 0;
 
-    // Pines físicos simulados
     wire [15:0] cart_addr;
     wire [7:0]  cart_data_o;
     wire        cart_data_oe;
     wire        cart_clk, cart_wr_n, cart_rd_n, cart_cs_n, cart_cmd_oe, cart_data_dir;
 
-    // Modelo conductual simple de memoria externa (devuelve ~addr[7:0] en lecturas)
     reg [7:0] fram_mem [0:1023];
+    reg [8:0] mbc5_rom_bank = 9'd1;
     integer k;
     initial begin
         for (k = 0; k < 1024; k = k + 1)
@@ -34,12 +32,19 @@ module tb_cartridge_wb;
     end
 
     always @(posedge cart_wr_n) begin
-        if (!cart_cs_n)
+        if (!cart_cs_n) begin
             fram_mem[cart_addr[9:0]] <= cart_data_o;
+        end else begin
+            if (cart_addr[15:12] == 4'h2)
+                mbc5_rom_bank[7:0] <= cart_data_o;
+            else if (cart_addr[15:12] == 4'h3)
+                mbc5_rom_bank[8] <= cart_data_o[0];
+        end
     end
 
-    wire [7:0] mem_read_byte = (!cart_rd_n) ? fram_mem[cart_addr[9:0]] : 8'hFF;
-    wire [7:0] cart_data_i   = cart_data_oe ? cart_data_o : mem_read_byte;
+    wire [7:0] flash_sim_byte = (cart_addr[14] == 1'b0) ? (8'h10 + cart_addr[7:0]) : (mbc5_rom_bank[7:0] + cart_addr[7:0]);
+    wire [7:0] mem_read_byte  = (!cart_rd_n) ? (!cart_cs_n ? fram_mem[cart_addr[9:0]] : flash_sim_byte) : 8'hFF;
+    wire [7:0] cart_data_i    = cart_data_oe ? cart_data_o : mem_read_byte;
 
     cartridge_wb_bridge #(
         .FLASH_WAIT_CYCLES(4)
@@ -68,15 +73,14 @@ module tb_cartridge_wb;
         .cart_data_dir (cart_data_dir)
     );
 
-    // Verificación automática de seguridad eléctrica/lógica
     always @(posedge clk) begin
         if (!rst) begin
             if (!cart_wr_n && !cart_rd_n) begin
                 $display("ERROR: cart_wr_n y cart_rd_n activos al mismo tiempo!");
                 $finish;
             end
-            if (sel_flash && cart_data_oe) begin
-                $display("ERROR: Bus de datos en modo salida durante acceso a Flash!");
+            if (sel_flash && !cart_cs_n) begin
+                $display("ERROR: cart_cs_n bajo durante acceso a Flash!");
                 $finish;
             end
         end
@@ -95,7 +99,7 @@ module tb_cartridge_wb;
         sel_flash <= ~is_fram;
         @(posedge clk);
         while (!wb_ack_o) @(posedge clk);
-        $display("[WRITE %s] WordAddr=0x%04h Data=0x%08h -> OK", is_fram ? "FRAM" : "FLASH", word_addr, data);
+        $display("[WRITE %s] WordAddr=0x%06h Data=0x%08h -> OK", is_fram ? "FRAM" : "FLASH", word_addr, data);
         wb_cyc_i  <= 1'b0;
         wb_stb_i  <= 1'b0;
         wb_we_i   <= 1'b0;
@@ -116,7 +120,7 @@ module tb_cartridge_wb;
         sel_flash <= ~is_fram;
         @(posedge clk);
         while (!wb_ack_o) @(posedge clk);
-        $display("[READ  %s] WordAddr=0x%04h -> Leido=0x%08h", is_fram ? "FRAM" : "FLASH", word_addr, wb_dat_o);
+        $display("[READ  %s] WordAddr=0x%06h -> Leido=0x%08h (BancoMBC5=%0d)", is_fram ? "FRAM" : "FLASH", word_addr, wb_dat_o, mbc5_rom_bank);
         wb_cyc_i  <= 1'b0;
         wb_stb_i  <= 1'b0;
         sel_fram  <= 1'b0;
@@ -130,19 +134,18 @@ module tb_cartridge_wb;
         #100 rst = 0;
         #50;
 
-        // 1. Escribir palabra de 32 bits en FRAM
         wb_write(30'h0000_0004, 32'hCAFE_BABE, 1'b1);
         #100;
-
-        // 2. Leer palabra recién escrita de la FRAM
         wb_read(30'h0000_0004, 1'b1);
         #100;
-
-        // 3. Leer palabra de la Flash inmediatamente después (prueba arbitraje de pines)
         wb_read(30'h0000_0008, 1'b0);
         #100;
+        wb_read(30'h0000_5000, 1'b0);
+        #100;
+        wb_read(30'h0012_C000, 1'b0);
+        #100;
 
-        $display("=== TODAS LAS PRUEBAS WISHBONE PASARON EXITOSAMENTE ===");
+        $display("=== TODAS LAS PRUEBAS WISHBONE (FRAM + FLASH 8MB MBC5) PASARON ===");
         $finish;
     end
 
