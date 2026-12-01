@@ -4,7 +4,7 @@
 // Interfaz con el procesador: señales mem_* del FemtoRV, sin adaptar.
 // Interfaz con el cartucho: a través de los buffers externos de la consola.
 
-module fram_controller (
+module fram_controller_litex (
     input  wire        clk,
     input  wire        rst,           // reset del sistema, activo en alto
     // procesador (FemtoRV)

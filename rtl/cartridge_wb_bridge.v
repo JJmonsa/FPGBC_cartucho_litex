@@ -34,7 +34,7 @@ module cartridge_wb_bridge #(
 
     // 1. FRAM Controller (128 KB -> 17 bits de byte)
     wire [16:0] fram_byte_addr = {wb_adr_i[14:0], 2'b00};
-    wire        fram_req       = wb_valid && sel_fram && !wb_ack_o;
+    wire        fram_req       = wb_valid && sel_fram && !fram_active && !wb_ack_o;
     wire [3:0]  fram_wmask     = (fram_req && wb_we_i)  ? wb_sel_i : 4'b0000;
     wire        fram_rstrb     = (fram_req && !wb_we_i) ? 1'b1     : 1'b0;
 
@@ -86,8 +86,7 @@ module cartridge_wb_bridge #(
 
     // 2. Flash/ROM Reader (8 MB -> 23 bits de byte)
     wire [22:0] flash_byte_addr = {wb_adr_i[20:0], 2'b00};
-    wire        flash_req       = wb_valid && sel_flash && !wb_we_i && !wb_ack_o;
-
+    wire        flash_req       = wb_valid && sel_flash && !wb_we_i && !flash_active && !wb_ack_o;
     wire [31:0] flash_rdata;
     wire        flash_rbusy;
     wire [15:0] flash_addr_out;
